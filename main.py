@@ -6,8 +6,11 @@ import csv
 import io
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import db
@@ -19,6 +22,7 @@ from detector import (
     sla_target_for,
 )
 
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 CSV_COLUMNS = ("feeder_id", "timestamp", "voltage_v", "current_a", "power_factor")
 
 
@@ -29,6 +33,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="FeederWatch", version="1.0.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 class TelemetryIn(BaseModel):
@@ -71,6 +76,11 @@ def ingest_reading(reading: TelemetryIn) -> list[dict]:
             )
             results.append({**fault, "incident_id": incident_id})
         return results
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.post("/telemetry")
@@ -149,3 +159,26 @@ def resolve_incident(incident_id: int):
             "sla_target_mins": incident["sla_target_mins"],
             "sla_met": met,
         }
+
+
+@app.get("/summary")
+def get_summary():
+    with db.get_conn() as conn:
+        return db.summary(conn)
+
+
+@app.get("/readings")
+def get_readings(feeder_id: str, limit: int = 96):
+    limit = max(1, min(limit, 500))
+    with db.get_conn() as conn:
+        rows = db.recent_readings(conn, feeder_id, limit)
+    return [
+        {
+            "timestamp": row["timestamp"],
+            "voltage_v": row["voltage_v"],
+            "current_a": row["current_a"],
+            "power_factor": row["power_factor"],
+        }
+        for row in rows
+    ]
+

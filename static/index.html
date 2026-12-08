@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FeederWatch — Feeder Monitoring</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f1f5f9;
+    --panel: #ffffff;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --blue: #2563eb;
+    --amber: #d97706;
+    --red: #dc2626;
+    --green: #059669;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    align-items: center; justify-content: space-between;
+    margin-bottom: 24px;
+  }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 9px 14px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel);
+    color: var(--ink); font-size: 14px; font-weight: 600;
+    text-decoration: none; cursor: pointer;
+  }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.small { padding: 5px 10px; font-size: 13px; }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  .metric {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px 18px;
+  }
+  .metric .label { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .metric .value { font-size: 28px; font-weight: 700; margin-top: 6px; }
+  .metric .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 18px; margin-bottom: 18px;
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 14px;
+  }
+  h2 { margin: 0; font-size: 17px; }
+  select {
+    padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--panel); font: inherit; color: var(--ink);
+  }
+  .feeder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+  .feeder-card { border: 1px solid var(--line); border-radius: 9px; padding: 13px 14px; }
+  .feeder-card.outage { border-color: #fecaca; background: #fef2f2; }
+  .feeder-card.fault { border-color: #fde68a; background: #fffbeb; }
+  .feeder-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .feeder-top strong { font-size: 16px; }
+  .badge {
+    font-size: 11px; font-weight: 700; padding: 2px 8px;
+    border-radius: 999px; background: #dcfce7; color: var(--green);
+  }
+  .badge.fault { background: #fef3c7; color: #b45309; }
+  .badge.outage { background: #fee2e2; color: var(--red); }
+  dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0; }
+  dt { color: var(--muted); font-size: 11px; }
+  dd { margin: 0; font-size: 14px; font-weight: 600; }
+  .fault-list { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+  .chart-wrap { height: 320px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .fault-tag { font-weight: 700; font-size: 12px; }
+  .fault-tag.OUTAGE { color: var(--red); }
+  .fault-tag.OVERLOAD, .fault-tag.LOAD_SPIKE { color: var(--amber); }
+  .fault-tag.VOLTAGE_SAG, .fault-tag.VOLTAGE_SWELL { color: var(--blue); }
+  .empty { color: var(--muted); font-style: italic; margin: 6px 0 0; }
+  .status-line { color: var(--muted); font-size: 12px; margin-top: 12px; }
+  @media (max-width: 780px) {
+    body { padding: 14px; }
+    .metrics { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>FeederWatch</h1>
+      <p>Distribution feeder monitoring &amp; outage analytics</p>
+    </div>
+    <div class="actions">
+      <label class="btn">Upload CSV<input id="upload" type="file" accept=".csv" hidden></label>
+      <a class="btn primary" href="/export">Download CSV Report</a>
+    </div>
+  </header>
+
+  <section class="metrics" id="metrics"></section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Feeder Status</h2><span class="status-line" id="updated"></span></div>
+    <div class="feeder-grid" id="feeders"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Voltage &amp; Current</h2>
+      <select id="feeder-select" aria-label="Select feeder"></select>
+    </div>
+    <div class="chart-wrap"><canvas id="chart"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Open Incidents</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Feeder</th><th>Fault</th><th>Detail</th><th>Started (UTC)</th><th>SLA</th><th></th></tr>
+        </thead>
+        <tbody id="incidents"></tbody>
+      </table>
+    </div>
+    <p class="empty" id="incidents-empty" hidden>No open incidents.</p>
+  </section>
+</div>
+
+<script>
+  let chart = null;
+  let selectedFeeder = null;
+
+  const els = {
+    metrics: document.getElementById("metrics"),
+    feeders: document.getElementById("feeders"),
+    select: document.getElementById("feeder-select"),
+    incidents: document.getElementById("incidents"),
+    incidentsEmpty: document.getElementById("incidents-empty"),
+    updated: document.getElementById("updated"),
+    upload: document.getElementById("upload"),
+  };
+
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  }
+
+  function num(value, digits = 1) {
+    return value === null || value === undefined ? "—" : Number(value).toFixed(digits);
+  }
+
+  async function getJSON(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${url} -> ${response.status}`);
+    return response.json();
+  }
+
+  function renderMetrics(summary) {
+    const cards = [
+      ["Readings processed", summary.total_readings, "all feeders"],
+      ["Open faults", summary.open_faults, "active incidents"],
+      ["Avg outage resolution", summary.avg_outage_resolution_mins === null ? "—" : `${num(summary.avg_outage_resolution_mins)} min`, "resolved outages"],
+      ["SLA compliance", summary.sla_compliance_pct === null ? "—" : `${num(summary.sla_compliance_pct)}%`, "resolved incidents"],
+    ];
+    els.metrics.innerHTML = cards.map(([label, value, hint]) => `
+      <div class="metric">
+        <div class="label">${label}</div>
+        <div class="value">${value}</div>
+        <div class="hint">${hint}</div>
+      </div>`).join("");
+  }
+
+  function renderFeeders(feeders) {
+    if (!feeders.length) {
+      els.feeders.innerHTML = '<p class="empty">No telemetry yet. Upload a CSV or stream sample data.</p>';
+      return;
+    }
+    els.feeders.innerHTML = feeders.map(feeder => `
+      <article class="feeder-card ${feeder.status.toLowerCase()}">
+        <div class="feeder-top">
+          <strong>${escapeHtml(feeder.feeder_id)}</strong>
+          <span class="badge ${feeder.status.toLowerCase()}">${feeder.status}</span>
+        </div>
+        <dl>
+          <div><dt>Voltage</dt><dd>${num(feeder.voltage_v)} V</dd></div>
+          <div><dt>Current</dt><dd>${num(feeder.current_a)} A</dd></div>
+          <div><dt>PF</dt><dd>${num(feeder.power_factor, 2)}</dd></div>
+        </dl>
+        <p class="fault-list">${feeder.open_fault_types.length ? escapeHtml(feeder.open_fault_types.join(", ")) : "No active faults"}</p>
+      </article>`).join("");
+  }
+
+  function renderIncidents(incidents) {
+    els.incidentsEmpty.hidden = incidents.length > 0;
+    els.incidents.innerHTML = incidents.map(incident => `
+      <tr>
+        <td>${incident.id}</td>
+        <td>${escapeHtml(incident.feeder_id)}</td>
+        <td><span class="fault-tag ${incident.fault_type}">${incident.fault_type}</span></td>
+        <td>${escapeHtml(incident.detail)}</td>
+        <td>${new Date(incident.started_at).toISOString().slice(11, 19)}</td>
+        <td>${incident.sla_target_mins} min</td>
+        <td><button class="btn small" data-id="${incident.id}">Resolve</button></td>
+      </tr>`).join("");
+  }
+
+  function syncSelect(feeders) {
+    const ids = feeders.map(feeder => feeder.feeder_id);
+    if (!ids.includes(selectedFeeder)) selectedFeeder = ids[0] ?? null;
+    els.select.innerHTML = ids.map(id =>
+      `<option value="${escapeHtml(id)}" ${id === selectedFeeder ? "selected" : ""}>${escapeHtml(id)}</option>`
+    ).join("");
+  }
+
+  async function refreshChart() {
+    if (!selectedFeeder || !chart) return;
+    const rows = await getJSON(`/readings?feeder_id=${encodeURIComponent(selectedFeeder)}&limit=96`);
+    chart.data.labels = rows.map(row =>
+      new Date(row.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    );
+    chart.data.datasets[0].data = rows.map(row => row.voltage_v);
+    chart.data.datasets[1].data = rows.map(row => row.current_a);
+    chart.update();
+  }
+
+  async function refresh() {
+    try {
+      const summary = await getJSON("/summary");
+      renderMetrics(summary);
+      renderFeeders(summary.feeders);
+      renderIncidents(summary.open_incidents);
+      syncSelect(summary.feeders);
+      els.updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      await refreshChart();
+    } catch (error) {
+      console.error(error);
+      els.updated.textContent = "API unavailable";
+    }
+  }
+
+  function buildChart() {
+    chart = new Chart(document.getElementById("chart"), {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: "Voltage (V)", yAxisID: "yV", data: [],
+            borderColor: "#2563eb", backgroundColor: "rgba(37, 99, 235, 0.12)",
+            borderWidth: 2, pointRadius: 0, tension: 0.25, fill: true,
+          },
+          {
+            label: "Current (A)", yAxisID: "yA", data: [],
+            borderColor: "#d97706", backgroundColor: "rgba(217, 119, 6, 0.12)",
+            borderWidth: 2, pointRadius: 0, tension: 0.25, fill: true,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { position: "top", labels: { usePointStyle: true, boxWidth: 10 } } },
+        scales: {
+          x: { ticks: { maxTicksLimit: 8, color: "#64748b" }, grid: { display: false } },
+          yV: {
+            position: "left", title: { display: true, text: "Voltage (V)" },
+            ticks: { color: "#64748b" }, grid: { color: "#e2e8f0" },
+          },
+          yA: {
+            position: "right", title: { display: true, text: "Current (A)" },
+            ticks: { color: "#64748b" }, grid: { display: false },
+          },
+        },
+      },
+    });
+  }
+
+  els.select.addEventListener("change", event => {
+    selectedFeeder = event.target.value;
+    refreshChart();
+  });
+
+  els.incidents.addEventListener("click", async event => {
+    const button = event.target.closest("button[data-id]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      await fetch(`/incidents/${button.dataset.id}/resolve`, { method: "POST" });
+    } finally {
+      refresh();
+    }
+  });
+
+  els.upload.addEventListener("change", async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const response = await fetch("/upload-csv", { method: "POST", body: form });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(typeof result.detail === "string" ? result.detail : "Upload rejected");
+      } else {
+        alert(`Accepted ${result.accepted} readings, rejected ${result.rejected.length}. Faults raised: ${result.faults_raised}.`);
+      }
+    } catch (error) {
+      alert("Upload failed. Check that the API is running.");
+    }
+    event.target.value = "";
+    refresh();
+  });
+
+  buildChart();
+  refresh();
+  setInterval(refresh, 8000);
+</script>
+</body>
+</html>
