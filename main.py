@@ -11,7 +11,13 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import db
-from detector import SPIKE_WINDOW, detect_faults, sla_target_for
+from detector import (
+    SPIKE_WINDOW,
+    detect_faults,
+    resolution_minutes,
+    sla_met,
+    sla_target_for,
+)
 
 CSV_COLUMNS = ("feeder_id", "timestamp", "voltage_v", "current_a", "power_factor")
 
@@ -115,3 +121,31 @@ async def upload_csv(file: UploadFile = File(...)):
         "rejected": rejected,
         "faults_raised": faults_raised,
     }
+
+
+@app.post("/incidents/{incident_id}/resolve")
+def resolve_incident(incident_id: int):
+    with db.get_conn() as conn:
+        incident = db.get_incident(conn, incident_id)
+        if incident is None:
+            raise HTTPException(status_code=404, detail="Incident not found")
+        if incident["status"] == "RESOLVED":
+            raise HTTPException(status_code=409, detail="Incident already resolved")
+
+        resolved_at = datetime.now(timezone.utc)
+        minutes = resolution_minutes(
+            datetime.fromisoformat(incident["started_at"]), resolved_at
+        )
+        met = sla_met(minutes, incident["sla_target_mins"])
+        db.resolve_incident(conn, incident_id, resolved_at.isoformat(), minutes, met)
+
+        return {
+            "id": incident_id,
+            "feeder_id": incident["feeder_id"],
+            "fault_type": incident["fault_type"],
+            "status": "RESOLVED",
+            "resolved_at": resolved_at.isoformat(),
+            "resolution_time_mins": minutes,
+            "sla_target_mins": incident["sla_target_mins"],
+            "sla_met": met,
+        }
