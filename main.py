@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -182,3 +182,30 @@ def get_readings(feeder_id: str, limit: int = 96):
         for row in rows
     ]
 
+
+@app.get("/export")
+def export_report():
+    with db.get_conn() as conn:
+        incidents = db.list_incidents(conn)
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "incident_id", "feeder_id", "fault_type", "status", "detail",
+        "started_at", "resolved_at", "resolution_time_mins",
+        "sla_target_mins", "sla_met",
+    ])
+    for incident in incidents:
+        writer.writerow([
+            incident["id"], incident["feeder_id"], incident["fault_type"],
+            incident["status"], incident["detail"], incident["started_at"],
+            incident["resolved_at"] or "", incident["resolution_time_mins"] or "",
+            incident["sla_target_mins"],
+            "" if incident["sla_met"] is None else incident["sla_met"],
+        ])
+
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="feederwatch_report.csv"'},
+    )
